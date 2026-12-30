@@ -1,5 +1,6 @@
 pub mod api;
 pub mod config;
+pub mod notify;
 pub mod spa;
 pub mod starlink;
 pub mod update;

@@ -155,12 +155,18 @@ The backend reads configuration from environment variables (all optional):
 | `ENVIRONMENT`   | `development`        | Environment label                                  |
 | `DISH_ADDRESS`  | `192.168.100.1:9200` | Fallback gRPC target when no `X-Dish-Address` sent |
 | `BASE_PATH`     | _(empty)_            | Sub-path to serve under, e.g. `/api/plugin/view`         |
+| `NASNET_PANEL_URL` | _(empty)_       | NASNET Panel address, set by the panel on install  |
+| `NASNET_PANEL_TOKEN` | _(empty)_     | Token for the panel's plugin API, set by the panel |
 
 `BASE_PATH` is read at startup, so the same binary or image can be mounted anywhere behind a reverse
 proxy. When set, the API and the SPA are served both under that prefix and at the root, so the proxy
 may forward the prefix or strip it; `index.html` always points the browser at the prefix. Unset means
 root-mounted. In development, set
 `BASE_PATH` for both `npm run dev` and the backend so the dev server proxies to a matching mount.
+
+When the panel sets both `NASNET_PANEL_*` variables, the backend checks the dish at `DISH_ADDRESS`
+every 30 seconds and adds a notification to the panel after three failed checks in a row. It is
+resolved when the dish answers again. A dish that never answered raises nothing.
 
 Per-request, the gRPC target is chosen by the **`X-Dish-Address`** header (CORS-whitelisted), which
 overrides `DISH_ADDRESS`. The frontend uses default ports `9200` (dish) and `9000` (router).
