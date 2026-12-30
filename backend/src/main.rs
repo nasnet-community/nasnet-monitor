@@ -1,4 +1,4 @@
-use nasnet_monitor::{config, router, AppState};
+use nasnet_monitor::{config, notify, router, AppState};
 use tower::Layer;
 use tower_http::normalize_path::NormalizePathLayer;
 
@@ -17,7 +17,8 @@ async fn run() -> Result<(), String> {
     let cfg = config::load().map_err(|e| format!("config: {e}"))?;
 
     let state = AppState::new(cfg.dish_address.clone());
-    let app = NormalizePathLayer::trim_trailing_slash().layer(router(state, &cfg.base_path));
+    let app =
+        NormalizePathLayer::trim_trailing_slash().layer(router(state.clone(), &cfg.base_path));
 
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let listener = tokio::net::TcpListener::bind(&addr)
@@ -28,6 +29,10 @@ async fn run() -> Result<(), String> {
     if !cfg.base_path.is_empty() {
         println!("  serving under base path {}", cfg.base_path);
         println!();
+    }
+
+    if let Some(panel) = notify::PanelClient::new(&cfg.panel_url, &cfg.panel_token) {
+        tokio::spawn(notify::watch_dish(state, panel));
     }
 
     use axum::ServiceExt;

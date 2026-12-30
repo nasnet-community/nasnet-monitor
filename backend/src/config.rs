@@ -13,6 +13,8 @@ pub struct Config {
     pub port: u16,
     pub dish_address: String,
     pub base_path: String,
+    pub panel_url: String,
+    pub panel_token: String,
 }
 
 /// Load configuration from the environment. The `ENVIRONMENT` variable is
@@ -25,6 +27,8 @@ pub fn load() -> Result<Config, ConfigError> {
         port: port.parse().map_err(|_| ConfigError::InvalidPort(port))?,
         dish_address: get_env("DISH_ADDRESS", "192.168.100.1:9200"),
         base_path: normalize_base_path(&get_env("BASE_PATH", ""))?,
+        panel_url: get_env("NASNET_PANEL_URL", ""),
+        panel_token: get_env("NASNET_PANEL_TOKEN", ""),
     })
 }
 
