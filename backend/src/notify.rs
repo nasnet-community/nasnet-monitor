@@ -15,6 +15,8 @@ const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 /// dish reboot's first moments and single lost requests.
 const FAILURES_BEFORE_ALERT: u32 = 3;
 const DISH_KEY: &str = "starlink-unreachable";
+/// Names the text of the alert, which the panel has in every language.
+const DISH_CODE: &str = "dish-unreachable";
 
 /// The panel's plugin API, as the panel describes it in the environment.
 #[derive(Clone)]
@@ -54,8 +56,7 @@ impl PanelClient {
                 .send_json(json!({
                     "key": DISH_KEY,
                     "severity": "warning",
-                    "title": "Starlink dish is not responding",
-                    "message": "The dish does not answer the router. Check that it has power and that its cable is connected.",
+                    "code": DISH_CODE,
                 })),
             Change::Reachable => agent
                 .delete(&format!("{}/{DISH_KEY}", self.endpoint))
@@ -228,6 +229,7 @@ mod tests {
         let body: serde_json::Value = serde_json::from_str(&seen[0].3).unwrap();
         assert_eq!(body["key"], DISH_KEY);
         assert_eq!(body["severity"], "warning");
+        assert_eq!(body["code"], DISH_CODE);
         assert_eq!(seen[1].0, "DELETE");
         assert_eq!(
             seen[1].1,
