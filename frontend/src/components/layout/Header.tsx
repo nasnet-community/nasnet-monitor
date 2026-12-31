@@ -11,12 +11,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { NAV_ITEMS, type NavItem } from '@/constants/navigation'
+import { openAlerts, signalEventLabel } from '@/data/signal'
 import { useRouterAvailability } from '@/hooks/useRouterAvailability'
 import { useDeviceState } from '@/hooks/useDeviceState'
 import { useStats } from '@/hooks/useStats'
 import { withBase } from '@/lib/basePath'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/store/appStore'
+import { useSignalStore } from '@/store/signalStore'
 
 function useActiveNav() {
   const { pathname } = useLocation()
@@ -71,6 +73,7 @@ export function Header() {
   const { events } = useStats()
   const disconnect = useAppStore((s) => s.disconnect)
   const recent = events.slice(0, 5)
+  const alerts = openAlerts(useSignalStore((s) => s.history))
 
   return (
     <header className="relative flex items-center justify-between gap-3 border-b border-border px-5 py-2 md:px-[30px] md:py-[18px]">
@@ -102,13 +105,31 @@ export function Header() {
               className="relative hidden h-9 w-9 items-center justify-center rounded-full border border-border-strong bg-card2 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground md:flex"
             >
               <Bell className="h-[17px] w-[17px]" strokeWidth={1.8} />
-              {events.length > 0 && (
-                <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-status-warn" />
+              {(alerts.length > 0 || events.length > 0) && (
+                <span
+                  className={cn(
+                    'absolute right-2 top-2 h-1.5 w-1.5 rounded-full',
+                    alerts.length > 0 ? 'bg-status-danger' : 'bg-status-warn'
+                  )}
+                />
               )}
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-[290px] max-w-[calc(100vw-24px)] p-0">
             <DropdownMenuLabel className="px-3.5 pt-3">Recent events</DropdownMenuLabel>
+            {alerts.length > 0 && (
+              <ul className="px-1.5">
+                {alerts.map((e) => (
+                  <li key={e.id} className="flex items-center gap-2.5 rounded-[9px] px-2 py-2">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-status-danger" />
+                    <span className="text-[13px] font-medium">{signalEventLabel(e.kind)}</span>
+                    <span className="ml-auto font-mono-nums text-[11.5px] text-faint">
+                      {formatWhen(e.startedAt * 1000)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {recent.length === 0 ? (
               <div className="px-3.5 pb-3.5 pt-1 text-[13px] text-faint">
                 No outages recorded recently.
