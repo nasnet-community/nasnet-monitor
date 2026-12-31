@@ -132,6 +132,18 @@ mod http_api {
     }
 
     #[tokio::test]
+    async fn signal_history_starts_empty() {
+        let app = router(AppState::new("192.0.2.1:9200".to_string()), "");
+        let (status, body) = call(app, "GET", "/api/signal?hours=48", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let value: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(value["data"]["dishAddress"], "192.0.2.1:9200");
+        assert_eq!(value["data"]["width"], 600);
+        assert_eq!(value["data"]["points"], serde_json::json!([]));
+        assert_eq!(value["data"]["events"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
     async fn set_config_requires_config() {
         let addr = mock_dish::spawn().await;
         let app = router(AppState::new(addr), "");
