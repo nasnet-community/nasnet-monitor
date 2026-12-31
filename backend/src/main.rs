@@ -1,4 +1,6 @@
-use nasnet_monitor::{config, notify, router, AppState};
+use std::path::Path;
+
+use nasnet_monitor::{config, notify, router, signal, AppState};
 use tower::Layer;
 use tower_http::normalize_path::NormalizePathLayer;
 
@@ -16,7 +18,8 @@ async fn main() -> std::process::ExitCode {
 async fn run() -> Result<(), String> {
     let cfg = config::load().map_err(|e| format!("config: {e}"))?;
 
-    let state = AppState::new(cfg.dish_address.clone());
+    let log = signal::log::Log::open(Path::new(&cfg.data_dir), cfg.retention_days);
+    let state = AppState::with_signal_log(cfg.dish_address.clone(), log);
     let app =
         NormalizePathLayer::trim_trailing_slash().layer(router(state.clone(), &cfg.base_path));
 
@@ -31,9 +34,8 @@ async fn run() -> Result<(), String> {
         println!();
     }
 
-    if let Some(panel) = notify::PanelClient::new(&cfg.panel_url, &cfg.panel_token) {
-        tokio::spawn(notify::watch_dish(state, panel));
-    }
+    let panel = notify::PanelClient::new(&cfg.panel_url, &cfg.panel_token);
+    tokio::spawn(signal::watch(state, panel));
 
     use axum::ServiceExt;
     axum::serve(

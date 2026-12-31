@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tonic::Code;
 
+use crate::signal::{log::Recent, unix_now};
 use crate::starlink::DishError;
 use crate::{AppState, VERSION};
 
@@ -175,6 +176,33 @@ pub async fn update_check(State(state): AppStateRef) -> ApiResult {
         )
     })?;
     Ok(ok(result))
+}
+
+// --- signal history ---
+
+const MAX_SIGNAL_HOURS: u64 = 90 * 24;
+
+#[derive(Deserialize)]
+pub struct SignalParams {
+    hours: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SignalResponse<'a> {
+    /// The only dish that is watched, whichever one the caller looks at.
+    dish_address: &'a str,
+    #[serde(flatten)]
+    recent: Recent,
+}
+
+pub async fn signal(State(state): AppStateRef, Query(params): Query<SignalParams>) -> Response {
+    let hours = params.hours.unwrap_or(24).clamp(1, MAX_SIGNAL_HOURS);
+    let recent = state.signal().recent(unix_now(), hours);
+    ok(SignalResponse {
+        dish_address: state.dish.default_address(),
+        recent,
+    })
 }
 
 // --- dish ---
