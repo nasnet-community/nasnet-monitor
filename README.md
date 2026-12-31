@@ -37,6 +37,8 @@ shows is **real**, fetched straight from the dish and router and never mocked.
 - **Live overview** of the kit's status, headline stats, and a 3D model of the device.
 - **Trends over time** for speed, latency, and uptime.
 - **Events & outages** recorded by the kit, with the cause of each interruption.
+- **Signs of jamming** found in the signal, GPS and outages over time, with a history chart, a list of
+  events and notifications in NASNET Panel.
 - **On-demand speed tests** measuring download, upload, and latency.
 - **Connected devices** on the Wi-Fi network.
 - **Obstruction map** showing sky coverage and where the signal is being blocked.
@@ -157,6 +159,8 @@ The backend reads configuration from environment variables (all optional):
 | `BASE_PATH`     | _(empty)_            | Sub-path to serve under, e.g. `/api/plugin/view`         |
 | `NASNET_PANEL_URL` | _(empty)_       | NASNET Panel address, set by the panel on install  |
 | `NASNET_PANEL_TOKEN` | _(empty)_     | Token for the panel's plugin API, set by the panel |
+| `DATA_DIR`      | `/data`              | Folder for the signal history; kept in memory if it can't be written |
+| `MONITOR_RETENTION_DAYS` | `7`         | Days the signal history is kept                    |
 
 `BASE_PATH` is read at startup, so the same binary or image can be mounted anywhere behind a reverse
 proxy. When set, the API and the SPA are served both under that prefix and at the root, so the proxy
@@ -167,6 +171,24 @@ root-mounted. In development, set
 When the panel sets both `NASNET_PANEL_*` variables, the backend checks the dish at `DISH_ADDRESS`
 every 30 seconds and adds a notification to the panel after three failed checks in a row. It is
 resolved when the dish answers again. A dish that never answered raises nothing.
+
+### Signs of jamming
+
+The dish does not report jamming itself. The backend looks at the dish at `DISH_ADDRESS` every 30
+seconds and compares it with what that dish normally reports:
+
+| Event | Opens when |
+| ----- | ---------- |
+| `gps-lost` | GPS is not valid, or less than half the usual satellites are in view |
+| `low-signal` | The signal does not stand out from the noise under a clear sky |
+| `unstable-connection` | At least 3 outages in 15 minutes, an ongoing outage, or 20% ping loss, and more than usual |
+| `location-changed` | The dish reports a place more than 10 km from its own (only if it shares its location) |
+| `gps-off` | GPS was switched off; listed, but not sent to the panel |
+
+An event opens after 2 minutes and ends after 5 minutes without the sign. It is `info` at first,
+`warning` once it lasts 10 minutes or is the third in an hour, and `critical` when several signs are
+there at once, which the panel shows as possible jamming. Outages with a known cause, such as an
+obstruction or a reboot, are left out, and so is a dish that is starting, stowed or asleep.
 
 Per-request, the gRPC target is chosen by the **`X-Dish-Address`** header (CORS-whitelisted), which
 overrides `DISH_ADDRESS`. The frontend uses default ports `9200` (dish) and `9000` (router).

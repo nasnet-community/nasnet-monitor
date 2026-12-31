@@ -1,28 +1,28 @@
-//! Tells NASNET Panel when the dish stops answering, through the panel's
-//! plugin API. The panel passes its address and a token to the containers of
-//! plugins it installs; without them this stays off.
+//! Tells NASNET Panel about problems through the panel's plugin API. The panel
+//! passes its address and a token to the containers of plugins it installs;
+//! without them this stays off.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
 
-use crate::AppState;
-
-const CHECK_INTERVAL: Duration = Duration::from_secs(30);
 const REQUEST_LIMIT: Duration = Duration::from_secs(10);
 /// Failed checks in a row before the dish counts as unreachable. Rides out a
 /// dish reboot's first moments and single lost requests.
 const FAILURES_BEFORE_ALERT: u32 = 3;
-const DISH_KEY: &str = "starlink-unreachable";
-/// Names the text of the alert, which the panel has in every language.
-const DISH_CODE: &str = "dish-unreachable";
 
 /// The panel's plugin API, as the panel describes it in the environment.
 #[derive(Clone)]
 pub struct PanelClient {
     endpoint: String,
     token: String,
+}
+
+/// The code names the text, which the panel has in every language.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Alert {
+    pub code: &'static str,
+    pub severity: &'static str,
 }
 
 impl PanelClient {
@@ -38,28 +38,28 @@ impl PanelClient {
         })
     }
 
-    async fn send(&self, change: Change) -> Result<(), String> {
+    async fn send(&self, key: &'static str, alert: Option<Alert>) -> Result<(), String> {
         let client = self.clone();
         // ureq is a blocking client; run it off the async runtime.
-        tokio::task::spawn_blocking(move || client.send_blocking(change))
+        tokio::task::spawn_blocking(move || client.send_blocking(key, alert))
             .await
             .map_err(|e| e.to_string())?
     }
 
-    fn send_blocking(&self, change: Change) -> Result<(), String> {
+    fn send_blocking(&self, key: &str, alert: Option<Alert>) -> Result<(), String> {
         let agent = ureq::AgentBuilder::new().timeout(REQUEST_LIMIT).build();
         let auth = format!("Bearer {}", self.token);
-        let result = match change {
-            Change::Unreachable => agent
+        let result = match alert {
+            Some(alert) => agent
                 .post(&self.endpoint)
                 .set("Authorization", &auth)
                 .send_json(json!({
-                    "key": DISH_KEY,
-                    "severity": "warning",
-                    "code": DISH_CODE,
+                    "key": key,
+                    "severity": alert.severity,
+                    "code": alert.code,
                 })),
-            Change::Reachable => agent
-                .delete(&format!("{}/{DISH_KEY}", self.endpoint))
+            None => agent
+                .delete(&format!("{}/{key}", self.endpoint))
                 .set("Authorization", &auth)
                 .call(),
         };
@@ -68,60 +68,58 @@ impl PanelClient {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Change {
-    Unreachable,
-    Reachable,
+/// One notification in the panel, which is there while there is an alert.
+pub struct Notice {
+    key: &'static str,
+    /// What the panel was last told. `None` at first, so that an alert left
+    /// open by an earlier run is resolved.
+    told: Option<Option<Alert>>,
 }
 
-/// Decides when the panel has something to hear.
+impl Notice {
+    pub fn new(key: &'static str) -> Self {
+        Self { key, told: None }
+    }
+
+    /// Tells the panel if this is news to it. Call it at every check: what
+    /// could not be delivered is sent again.
+    pub async fn tell(&mut self, panel: &PanelClient, alert: Option<Alert>) {
+        if self.told == Some(alert) {
+            return;
+        }
+        match panel.send(self.key, alert).await {
+            Ok(()) => self.told = Some(alert),
+            Err(err) => eprintln!("panel notification failed, will retry: {err}"),
+        }
+    }
+}
+
+/// Decides whether the dish has stopped answering.
 #[derive(Default)]
-struct DishWatch {
-    /// What the panel was last told. `None` until the dish answers once, so a
-    /// router without a Starlink dish never gets an alert.
-    reported: Option<Change>,
+pub struct DishWatch {
+    /// Set once the dish answers, so a router without a Starlink dish never
+    /// gets an alert.
     seen: bool,
     failures: u32,
 }
 
 impl DishWatch {
-    /// Takes one check's result and returns what to tell the panel, if anything.
-    /// It keeps returning the change until `sent` confirms it.
-    fn check(&mut self, reachable: bool) -> Option<Change> {
-        let now = if reachable {
+    pub const KEY: &str = "starlink-unreachable";
+    const ALERT: Alert = Alert {
+        code: "dish-unreachable",
+        severity: "warning",
+    };
+
+    /// Takes one check's result and returns the alert there should be, or
+    /// `None` while that is not certain.
+    pub fn check(&mut self, reachable: bool) -> Option<Option<Alert>> {
+        if reachable {
             self.seen = true;
             self.failures = 0;
-            Change::Reachable
-        } else {
-            self.failures = self.failures.saturating_add(1);
-            if !self.seen || self.failures < FAILURES_BEFORE_ALERT {
-                return None;
-            }
-            Change::Unreachable
-        };
-        (self.reported != Some(now)).then_some(now)
-    }
-
-    fn sent(&mut self, change: Change) {
-        self.reported = Some(change);
-    }
-}
-
-/// Watch the default dish for as long as the server runs.
-pub async fn watch_dish(state: Arc<AppState>, panel: PanelClient) {
-    let mut watch = DishWatch::default();
-    let mut interval = tokio::time::interval(CHECK_INTERVAL);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        interval.tick().await;
-        let reachable = state.dish.call("", "get_status", None).await.is_ok();
-        let Some(change) = watch.check(reachable) else {
-            continue;
-        };
-        match panel.send(change).await {
-            Ok(()) => watch.sent(change),
-            Err(err) => eprintln!("panel notification failed, will retry: {err}"),
+            return Some(None);
         }
+        self.failures = self.failures.saturating_add(1);
+        (self.seen && self.failures >= FAILURES_BEFORE_ALERT).then_some(Some(Self::ALERT))
     }
 }
 
@@ -129,44 +127,33 @@ pub async fn watch_dish(state: Arc<AppState>, panel: PanelClient) {
 mod tests {
     use super::*;
     use axum::extract::{Request, State};
+    use axum::http::StatusCode;
     use axum::Router;
     use http_body_util::BodyExt;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
-    /// Feeds results to a watch that always reaches the panel.
-    fn changes(watch: &mut DishWatch, results: &[bool]) -> Vec<Option<Change>> {
-        results
-            .iter()
-            .map(|&reachable| {
-                let change = watch.check(reachable);
-                if let Some(change) = change {
-                    watch.sent(change);
-                }
-                change
-            })
-            .collect()
+    fn checks(watch: &mut DishWatch, results: &[bool]) -> Vec<Option<Option<Alert>>> {
+        results.iter().map(|&r| watch.check(r)).collect()
     }
 
     #[test]
     fn stays_silent_without_a_dish() {
         let mut watch = DishWatch::default();
-        assert_eq!(changes(&mut watch, &[false; 10]), vec![None; 10]);
+        assert_eq!(checks(&mut watch, &[false; 10]), vec![None; 10]);
     }
 
     #[test]
-    fn alerts_once_after_repeated_failures_and_resolves() {
+    fn alerts_after_repeated_failures_and_resolves() {
         let mut watch = DishWatch::default();
         assert_eq!(
-            changes(&mut watch, &[true, true, false, false, false, false, true]),
+            checks(&mut watch, &[true, false, false, false, false, true]),
             vec![
-                // An alert left open by an earlier run is resolved at the first answer.
-                Some(Change::Reachable),
+                Some(None),
                 None,
                 None,
-                None,
-                Some(Change::Unreachable),
-                None,
-                Some(Change::Reachable),
+                Some(Some(DishWatch::ALERT)),
+                Some(Some(DishWatch::ALERT)),
+                Some(None),
             ]
         );
     }
@@ -174,21 +161,10 @@ mod tests {
     #[test]
     fn a_short_gap_is_not_an_alert() {
         let mut watch = DishWatch::default();
-        changes(&mut watch, &[true]);
         assert_eq!(
-            changes(&mut watch, &[false, false, true, false, false]),
-            vec![None; 5]
+            checks(&mut watch, &[true, false, false, true, false, false]),
+            vec![Some(None), None, None, Some(None), None, None]
         );
-    }
-
-    #[test]
-    fn retries_until_the_panel_has_it() {
-        let mut watch = DishWatch::default();
-        changes(&mut watch, &[true, false, false]);
-        assert_eq!(watch.check(false), Some(Change::Unreachable));
-        assert_eq!(watch.check(false), Some(Change::Unreachable));
-        watch.sent(Change::Unreachable);
-        assert_eq!(watch.check(false), None);
     }
 
     #[test]
@@ -197,43 +173,99 @@ mod tests {
         assert!(PanelClient::new("http://192.168.50.2", " ").is_none());
     }
 
-    type Seen = Arc<Mutex<Vec<(String, String, String, String)>>>;
+    /// Method, path, authorization and body.
+    type Seen = (String, String, String, String);
+
+    /// A panel that records requests and refuses the first `refuse` of them.
+    #[derive(Clone, Default)]
+    struct FakePanel {
+        seen: Arc<Mutex<Vec<Seen>>>,
+        refuse: Arc<Mutex<u32>>,
+    }
+
+    impl FakePanel {
+        async fn start(&self) -> PanelClient {
+            async fn record(State(panel): State<FakePanel>, req: Request) -> StatusCode {
+                let (parts, body) = req.into_parts();
+                let auth = parts.headers["authorization"].to_str().unwrap().to_string();
+                let body = body.collect().await.unwrap().to_bytes();
+                panel.seen.lock().unwrap().push((
+                    parts.method.to_string(),
+                    parts.uri.path().to_string(),
+                    auth,
+                    String::from_utf8(body.to_vec()).unwrap(),
+                ));
+                let mut refuse = panel.refuse.lock().unwrap();
+                if *refuse > 0 {
+                    *refuse -= 1;
+                    return StatusCode::SERVICE_UNAVAILABLE;
+                }
+                StatusCode::OK
+            }
+            let app = Router::new().fallback(record).with_state(self.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            PanelClient::new(&url, "secret").unwrap()
+        }
+
+        fn methods(&self) -> Vec<String> {
+            let seen = self.seen.lock().unwrap();
+            seen.iter().map(|request| request.0.clone()).collect()
+        }
+    }
 
     #[tokio::test]
     async fn sends_what_the_panel_expects() {
-        async fn record(State(seen): State<Seen>, req: Request) {
-            let (parts, body) = req.into_parts();
-            let auth = parts.headers["authorization"].to_str().unwrap().to_string();
-            let body = body.collect().await.unwrap().to_bytes();
-            seen.lock().unwrap().push((
-                parts.method.to_string(),
-                parts.uri.path().to_string(),
-                auth,
-                String::from_utf8(body.to_vec()).unwrap(),
-            ));
-        }
-        let seen = Seen::default();
-        let app = Router::new().fallback(record).with_state(seen.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let fake = FakePanel::default();
+        let panel = fake.start().await;
+        let mut notice = Notice::new(DishWatch::KEY);
+        notice.tell(&panel, Some(DishWatch::ALERT)).await;
+        notice.tell(&panel, None).await;
 
-        let panel = PanelClient::new(&url, "secret").unwrap();
-        panel.send(Change::Unreachable).await.unwrap();
-        panel.send(Change::Reachable).await.unwrap();
-
-        let seen = seen.lock().unwrap();
+        let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].0, "POST");
         assert_eq!(seen[0].1, "/api/plugin-api/notifications");
         assert_eq!(seen[0].2, "Bearer secret");
         let body: serde_json::Value = serde_json::from_str(&seen[0].3).unwrap();
-        assert_eq!(body["key"], DISH_KEY);
+        assert_eq!(body["key"], "starlink-unreachable");
         assert_eq!(body["severity"], "warning");
-        assert_eq!(body["code"], DISH_CODE);
+        assert_eq!(body["code"], "dish-unreachable");
         assert_eq!(seen[1].0, "DELETE");
         assert_eq!(
             seen[1].1,
             "/api/plugin-api/notifications/starlink-unreachable"
         );
+    }
+
+    #[tokio::test]
+    async fn tells_the_panel_only_what_changed() {
+        let fake = FakePanel::default();
+        let panel = fake.start().await;
+        let mut notice = Notice::new("key");
+        let raised = Alert {
+            severity: "critical",
+            ..DishWatch::ALERT
+        };
+        // Starting without an alert resolves one left open by an earlier run.
+        for alert in [None, None, Some(DishWatch::ALERT), Some(DishWatch::ALERT)] {
+            notice.tell(&panel, alert).await;
+        }
+        assert_eq!(fake.methods(), ["DELETE", "POST"]);
+        notice.tell(&panel, Some(raised)).await;
+        notice.tell(&panel, None).await;
+        assert_eq!(fake.methods(), ["DELETE", "POST", "POST", "DELETE"]);
+    }
+
+    #[tokio::test]
+    async fn retries_until_the_panel_has_it() {
+        let fake = FakePanel::default();
+        *fake.refuse.lock().unwrap() = 2;
+        let panel = fake.start().await;
+        let mut notice = Notice::new("key");
+        for _ in 0..5 {
+            notice.tell(&panel, Some(DishWatch::ALERT)).await;
+        }
+        assert_eq!(fake.methods().len(), 3);
     }
 }
