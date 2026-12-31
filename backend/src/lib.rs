@@ -1,10 +1,12 @@
 pub mod api;
 pub mod config;
+pub mod notify;
+pub mod signal;
 pub mod spa;
 pub mod starlink;
 pub mod update;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use axum::{routing::get, routing::post, Router};
@@ -21,15 +23,25 @@ pub struct AppState {
     pub start: Instant,
     pub dish: starlink::DishService,
     pub update: update::UpdateService,
+    signal: Mutex<signal::log::Log>,
 }
 
 impl AppState {
     pub fn new(dish_address: String) -> Arc<Self> {
+        Self::with_signal_log(dish_address, signal::log::Log::default())
+    }
+
+    pub fn with_signal_log(dish_address: String, log: signal::log::Log) -> Arc<Self> {
         Arc::new(Self {
             start: Instant::now(),
             dish: starlink::DishService::new(dish_address),
             update: update::UpdateService::new(VERSION),
+            signal: Mutex::new(log),
         })
+    }
+
+    pub fn signal(&self) -> MutexGuard<'_, signal::log::Log> {
+        self.signal.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -73,6 +85,7 @@ pub fn router(state: Arc<AppState>, base_path: &str) -> Router {
     let api_routes = Router::new()
         .route("/status", get(api::status))
         .route("/update-check", get(api::update_check))
+        .route("/signal", get(api::signal))
         .nest("/dish", dish_routes)
         .fallback(api::not_found);
 

@@ -1,3 +1,4 @@
+import type { SignalHistory } from '@/data/signal'
 import type {
   SpeedtestStatus,
   StarlinkHistory,
@@ -122,6 +123,10 @@ export async function checkForUpdate(): Promise<UpdateCheck | undefined> {
   return get<UpdateCheck>('/api/update-check')
 }
 
+export async function fetchSignalHistory(hours: number): Promise<SignalHistory | undefined> {
+  return get<SignalHistory>(`/api/signal?hours=${hours}`)
+}
+
 export async function checkDish(address: string): Promise<void> {
   await post('/api/dish/describe', address)
 }
@@ -167,8 +172,7 @@ export async function fetchDishDiagnostics(
   })
   if (!data) return undefined
   const known = (data.dishGetDiagnostics ?? data.getDiagnostics) as
-    | Record<string, unknown>
-    | undefined
+    Record<string, unknown> | undefined
   if (known && typeof known === 'object') return known
   const firstObject = Object.values(data).find((v) => v != null && typeof v === 'object')
   return (firstObject as Record<string, unknown> | undefined) ?? data
