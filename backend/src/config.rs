@@ -8,11 +8,17 @@ pub enum ConfigError {
     InvalidBasePath(String),
 }
 
+const DEFAULT_RETENTION_DAYS: u64 = 7;
+
 pub struct Config {
     pub host: String,
     pub port: u16,
     pub dish_address: String,
     pub base_path: String,
+    pub panel_url: String,
+    pub panel_token: String,
+    pub data_dir: String,
+    pub retention_days: u64,
 }
 
 /// Load configuration from the environment. The `ENVIRONMENT` variable is
@@ -25,6 +31,12 @@ pub fn load() -> Result<Config, ConfigError> {
         port: port.parse().map_err(|_| ConfigError::InvalidPort(port))?,
         dish_address: get_env("DISH_ADDRESS", "192.168.100.1:9200"),
         base_path: normalize_base_path(&get_env("BASE_PATH", ""))?,
+        panel_url: get_env("NASNET_PANEL_URL", ""),
+        panel_token: get_env("NASNET_PANEL_TOKEN", ""),
+        data_dir: get_env("DATA_DIR", "/data"),
+        retention_days: get_env("MONITOR_RETENTION_DAYS", "")
+            .parse()
+            .unwrap_or(DEFAULT_RETENTION_DAYS),
     })
 }
 

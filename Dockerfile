@@ -39,11 +39,14 @@ COPY backend/src ./src
 COPY --from=frontend /app/frontend/dist ./dist
 RUN find src dist -exec touch {} + \
     && cargo zigbuild --release --target "$(cat /rust-target)" \
-    && cp "target/$(cat /rust-target)/release/nasnet-monitor" /nasnet-monitor
+    && cp "target/$(cat /rust-target)/release/nasnet-monitor" /nasnet-monitor \
+    && mkdir /data
 
 # Minimal runtime (TLS roots are compiled in; no CA bundle needed)
 FROM scratch
 COPY --from=backend /nasnet-monitor /nasnet-monitor
+# Signal history; a volume mounted here takes over the owner.
+COPY --from=backend --chown=65532:65532 /data /data
 ENV HOST=0.0.0.0 \
     PORT=8080 \
     ENVIRONMENT=production \

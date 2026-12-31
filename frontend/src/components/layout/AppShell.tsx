@@ -1,6 +1,7 @@
 import { Outlet } from 'react-router-dom'
 
 import { useTelemetryPoller } from '@/hooks/useLiveTelemetry'
+import { useSignalPoller } from '@/hooks/useSignalPoller'
 import { useRouterProbe } from '@/hooks/useRouterAvailability'
 
 import { Header } from './Header'
@@ -8,6 +9,7 @@ import { Sidebar } from './Sidebar'
 
 export function AppShell() {
   useTelemetryPoller()
+  useSignalPoller()
   useRouterProbe()
 
   return (
