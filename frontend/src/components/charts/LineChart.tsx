@@ -5,9 +5,17 @@ import { cn } from '@/lib/utils'
 export interface LineSeries {
   key: string
   label: string
-  data: number[]
+  /** `null` leaves a gap in the line. */
+  data: (number | null)[]
   color: string
   area?: boolean
+}
+
+/** A highlighted range, as positions on the data. */
+export interface LineBand {
+  from: number
+  to: number
+  color: string
 }
 
 interface LineChartProps {
@@ -17,6 +25,7 @@ interface LineChartProps {
   viewHeight?: number
   padding?: number
   gridValues?: number[]
+  bands?: LineBand[]
   xLabels?: string[]
   strokeWidth?: number
   fixedHeight?: number
@@ -32,6 +41,7 @@ export function LineChart({
   viewHeight = 230,
   padding = 28,
   gridValues,
+  bands,
   xLabels,
   strokeWidth = 2.4,
   fixedHeight,
@@ -49,15 +59,22 @@ export function LineChart({
 
   const max = useMemo(() => {
     if (yMax != null) return yMax
-    const peak = Math.max(1, ...series.flatMap((s) => s.data))
+    const peak = Math.max(1, ...series.flatMap((s) => s.data.map((v) => v ?? 0)))
     return peak * 1.05
   }, [yMax, series])
 
   const X = (i: number) => pad + (i / (n - 1)) * (w - pad * 2)
   const Y = (v: number) => h - pad - (v / max) * (h - pad * 2)
 
-  const buildLine = (data: number[]) =>
-    data.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join(' ')
+  const buildLine = (data: (number | null)[]) =>
+    data
+      .map((v, i) =>
+        v == null
+          ? ''
+          : `${i && data[i - 1] != null ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`
+      )
+      .filter(Boolean)
+      .join(' ')
 
   const handleMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -97,15 +114,34 @@ export function LineChart({
         {gridValues?.map((v) => (
           <g key={v}>
             <line x1={pad} y1={Y(v)} x2={w - pad} y2={Y(v)} stroke="var(--grid)" strokeWidth={1} />
-            <text x={4} y={Y(v) + 4} fill="#8b8b94" fontSize={11} fontFamily="Geist Mono, monospace">
+            <text
+              x={4}
+              y={Y(v) + 4}
+              fill="#8b8b94"
+              fontSize={11}
+              fontFamily="Geist Mono, monospace"
+            >
               {v}
             </text>
           </g>
         ))}
 
+        {bands?.map((b, i) => (
+          <rect
+            key={i}
+            data-testid="chart-band"
+            x={X(b.from)}
+            y={pad}
+            width={Math.max(2, X(b.to) - X(b.from))}
+            height={h - pad * 2}
+            fill={b.color}
+            opacity={0.22}
+          />
+        ))}
+
         {xLabels?.map((t, i) => (
           <text
-            key={t}
+            key={i}
             x={pad + (i / (xLabels.length - 1)) * (w - pad * 2)}
             y={h - 6}
             fill="#8b8b94"
@@ -151,19 +187,20 @@ export function LineChart({
               stroke="var(--border-strong)"
               strokeWidth={1}
             />
-            {series.map((s) =>
-              s.data[hover] == null ? null : (
+            {series.map((s) => {
+              const value = s.data[hover]
+              return value == null ? null : (
                 <circle
                   key={s.key}
                   cx={X(hover)}
-                  cy={Y(s.data[hover])}
+                  cy={Y(value)}
                   r={3.5}
                   fill={s.color}
                   stroke="var(--card)"
                   strokeWidth={2}
                 />
               )
-            )}
+            })}
           </g>
         )}
       </svg>
@@ -184,7 +221,7 @@ export function LineChart({
               <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />
               {series.length > 1 && <span className="text-muted-foreground">{s.label}</span>}
               <span className="ml-auto font-mono-nums font-medium text-foreground">
-                {`${s.data[hover]}${unit ? ` ${unit}` : ''}`}
+                {s.data[hover] == null ? 'No data' : `${s.data[hover]}${unit ? ` ${unit}` : ''}`}
               </span>
             </div>
           ))}
